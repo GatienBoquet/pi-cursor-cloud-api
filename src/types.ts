@@ -24,6 +24,23 @@ export interface CursorListModelsResponse {
   items: CursorModelListItem[];
 }
 
+export interface CursorApiErrorDetails {
+  activeRunId?: string;
+  blockingJobId?: string;
+}
+
+export interface CursorApiErrorEnvelope extends CursorApiErrorDetails {
+  code?: string;
+  message?: string;
+  details?: CursorApiErrorDetails;
+}
+
+export interface CursorApiErrorBody extends CursorApiErrorDetails {
+  code?: string;
+  message?: string;
+  error?: CursorApiErrorEnvelope;
+}
+
 export interface CursorRepoConfig {
   url: string;
   startingRef?: string;

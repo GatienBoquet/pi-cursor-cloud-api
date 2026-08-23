@@ -7,12 +7,15 @@ import {
   type ExternalJobResult,
   type ExternalJobState,
 } from "pi-subagents/external-job-provider";
+import { z } from "zod";
 
 import { CursorCloudApiError, CursorCloudClient } from "./client.ts";
 import { normalizeRunnerOptions, statusCacheMs } from "./config.ts";
 import { resolveRepositories } from "./repository.ts";
 import type {
+  CursorApiErrorBody,
   CursorCreateAgentRequest,
+  CursorCreateRunRequest,
   CursorModelListItem,
   CursorRun,
   CursorRunStatus,
@@ -26,9 +29,21 @@ interface ProviderJobIdentity {
   runId: string;
 }
 
+const providerJobIdentitySchema = z.object({
+  v: z.literal(1),
+  agentId: z.string().min(1),
+  runId: z.string().min(1),
+}).strict();
+
 interface CachedRun {
   run: CursorRun;
   checkedAt: number;
+}
+
+interface ProviderErrorOptions {
+  code: string;
+  cause: unknown;
+  blockingJobId?: string;
 }
 
 export interface CursorCloudExternalJobProvider extends ExternalJobProvider {
@@ -54,13 +69,10 @@ export function decodeProviderJobId(providerJobId: string): ProviderJobIdentity 
     throw new ExternalJobProviderError("Malformed Cursor Cloud provider job ID.", { code: "invalid-provider-job-id" });
   }
   try {
-    const decoded = JSON.parse(Buffer.from(providerJobId.slice(PROVIDER_JOB_PREFIX.length), "base64url").toString("utf8")) as unknown;
-    if (!decoded || typeof decoded !== "object" || Array.isArray(decoded)) throw new Error("not an object");
-    const value = decoded as Record<string, unknown>;
-    if (value.v !== 1 || typeof value.agentId !== "string" || typeof value.runId !== "string" || !value.agentId || !value.runId) {
-      throw new Error("missing identity fields");
-    }
-    return { agentId: value.agentId, runId: value.runId };
+    const decoded = providerJobIdentitySchema.parse(
+      JSON.parse(Buffer.from(providerJobId.slice(PROVIDER_JOB_PREFIX.length), "base64url").toString("utf8")),
+    );
+    return { agentId: decoded.agentId, runId: decoded.runId };
   } catch (error) {
     throw new ExternalJobProviderError("Malformed Cursor Cloud provider job ID.", {
       code: "invalid-provider-job-id",
@@ -91,14 +103,17 @@ function handleFromRun(run: CursorRun): ExternalJobHandle {
   const providerJobId = encodeProviderJobId({ agentId: run.agentId, runId: run.id });
   const state = externalState(run.status);
   const failed = run.status === "ERROR" || run.status === "EXPIRED";
-  return {
+  const handle: ExternalJobHandle = {
     providerJobId,
     state,
     handleUrl: webUrl(run.agentId),
     conversationUrl: webUrl(run.agentId),
-    ...(failed ? { failureCode: `cursor-run-${run.status.toLowerCase()}` } : {}),
-    ...(failed ? { failureMessage: run.result?.slice(0, 4_096) || `Cursor run ended with ${run.status}.` } : {}),
   };
+  if (failed) {
+    handle.failureCode = `cursor-run-${run.status.toLowerCase()}`;
+    handle.failureMessage = run.result?.slice(0, 4_096) || `Cursor run ended with ${run.status}.`;
+  }
+  return handle;
 }
 
 function formatResult(run: CursorRun): string {
@@ -115,36 +130,31 @@ function formatResult(run: CursorRun): string {
   return lines.join("\n").slice(0, 1024 * 1024);
 }
 
-function blockingJobId(body: unknown): string | undefined {
-  if (!body || typeof body !== "object" || Array.isArray(body)) return undefined;
-  const root = body as Record<string, unknown>;
-  const candidates = [root.activeRunId, root.blockingJobId];
-  if (root.error && typeof root.error === "object" && !Array.isArray(root.error)) {
-    const error = root.error as Record<string, unknown>;
-    candidates.push(error.activeRunId, error.blockingJobId);
-    if (error.details && typeof error.details === "object" && !Array.isArray(error.details)) {
-      const details = error.details as Record<string, unknown>;
-      candidates.push(details.activeRunId, details.blockingJobId);
-    }
-  }
-  return candidates.find((value): value is string => typeof value === "string" && value.length > 0);
+function blockingJobId(body: CursorApiErrorBody | undefined): string | undefined {
+  return body?.activeRunId
+    ?? body?.blockingJobId
+    ?? body?.error?.activeRunId
+    ?? body?.error?.blockingJobId
+    ?? body?.error?.details?.activeRunId
+    ?? body?.error?.details?.blockingJobId;
 }
 
-function providerError(error: unknown, operation: string): ExternalJobProviderError {
-  if (error instanceof ExternalJobProviderError) return error;
-  if (error instanceof CursorCloudApiError) {
-    const safeCode = error.code.toLowerCase().replace(/[^a-z0-9_.-]+/g, "-").slice(0, 100) || `http-${error.status}`;
-    const blocker = error.code === "agent_busy" ? blockingJobId(error.body) : undefined;
-    const retry = error.retryAfter ? ` Retry after ${error.retryAfter}.` : "";
-    return new ExternalJobProviderError(`${operation} failed: ${error.message}${retry}`.slice(0, 4_096), {
+function providerError(cause: unknown, operation: string): ExternalJobProviderError {
+  if (cause instanceof ExternalJobProviderError) return cause;
+  if (cause instanceof CursorCloudApiError) {
+    const safeCode = cause.code.toLowerCase().replace(/[^a-z0-9_.-]+/g, "-").slice(0, 100) || `http-${cause.status}`;
+    const blocker = cause.code === "agent_busy" ? blockingJobId(cause.body) : undefined;
+    const retry = cause.retryAfter ? ` Retry after ${cause.retryAfter}.` : "";
+    const options: ProviderErrorOptions = {
       code: `cursor-${safeCode}`,
-      ...(blocker ? { blockingJobId: blocker } : {}),
-      cause: error,
-    });
+      cause,
+    };
+    if (blocker) options.blockingJobId = blocker;
+    return new ExternalJobProviderError(`${operation} failed: ${cause.message}${retry}`.slice(0, 4_096), options);
   }
-  return new ExternalJobProviderError(`${operation} failed: ${error instanceof Error ? error.message : String(error)}`.slice(0, 4_096), {
+  return new ExternalJobProviderError(`${operation} failed: ${cause instanceof Error ? cause.message : String(cause)}`.slice(0, 4_096), {
     code: "cursor-provider-error",
-    cause: error,
+    cause,
   });
 }
 
@@ -187,19 +197,18 @@ export function createCursorCloudProvider(clientOverride?: CursorCloudClient): C
         const options = normalizeRunnerOptions(input.options);
         const repos = await resolveRepositories(input.cwd, options);
         const agentId = deterministicAgentId([PROVIDER_NAME, input.promptDigest, input.runId, String(input.stepIndex)]);
-        const model = typeof options.model === "string" ? { id: options.model } : options.model;
         const request: CursorCreateAgentRequest = {
           prompt: { text: input.prompt },
           agentId,
-          ...(model ? { model } : {}),
-          ...(options.name ? { name: options.name } : {}),
-          ...(options.env ? { env: options.env } : {}),
-          ...(repos !== undefined ? { repos } : {}),
           workOnCurrentBranch: options.workOnCurrentBranch ?? false,
           autoCreatePR: options.autoCreatePR ?? true,
           skipReviewerRequest: options.skipReviewerRequest ?? false,
-          ...(options.mode ? { mode: options.mode } : {}),
         };
+        if (options.model) request.model = options.model;
+        if (options.name) request.name = options.name;
+        if (options.env) request.env = options.env;
+        if (repos !== undefined) request.repos = repos;
+        if (options.mode) request.mode = options.mode;
 
         try {
           const response = await getClient().createAgent(request);
@@ -228,10 +237,9 @@ export function createCursorCloudProvider(clientOverride?: CursorCloudClient): C
       try {
         const options = normalizeRunnerOptions(input.options);
         const parent = decodeProviderJobId(input.parentProviderJobId);
-        const response = await getClient().createRun(parent.agentId, {
-          prompt: { text: input.prompt },
-          ...(options.mode ? { mode: options.mode } : {}),
-        });
+        const request: CursorCreateRunRequest = { prompt: { text: input.prompt } };
+        if (options.mode) request.mode = options.mode;
+        const response = await getClient().createRun(parent.agentId, request);
         if (!response.run?.id || !response.run.agentId || !response.run.status) {
           throw new Error("Cursor returned a malformed create-run response.");
         }
@@ -253,10 +261,9 @@ export function createCursorCloudProvider(clientOverride?: CursorCloudClient): C
       try {
         const run = await loadRun(providerJobId, true);
         const handle = handleFromRun(run);
-        return {
-          ...handle,
-          ...(handle.state === "completed" ? { output: formatResult(run) } : {}),
-        };
+        const result: ExternalJobResult = { ...handle };
+        if (handle.state === "completed") result.output = formatResult(run);
+        return result;
       } catch (error) {
         throw providerError(error, "Cursor Cloud result retrieval");
       }
@@ -289,7 +296,7 @@ export function createCursorCloudProvider(clientOverride?: CursorCloudClient): C
     async listModels() {
       try {
         const response = await getClient().listModels();
-        return Array.isArray(response.items) ? response.items : [];
+        return response.items;
       } catch (error) {
         throw providerError(error, "Cursor Cloud model discovery");
       }

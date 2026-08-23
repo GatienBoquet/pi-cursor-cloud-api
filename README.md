@@ -160,7 +160,15 @@ Session `envVars`, inline MCP credentials, images, artifacts, and SSE event rend
 
 ## Development
 
-The extension is plain TypeScript executed by Pi's package loader. It uses Node's built-in `fetch`, `crypto`, and `child_process` modules. No SDK or generated client is required.
+The extension is plain TypeScript executed by Pi's package loader. It uses Node's built-in `fetch`, `crypto`, and `child_process` modules, with Zod validating external data at runtime. No SDK or generated client is required.
+
+Run the local quality gates with:
+
+```bash
+npm run lint
+npm test
+npm run typecheck
+```
 
 Cursor Cloud Agents API v1 is in public beta. Keep request fields narrow and review the [official endpoint documentation](https://cursor.com/docs/cloud-agent/api/endpoints) and [OpenAPI specification](https://cursor.com/docs-static/cloud-agents-openapi.yaml) before publishing compatibility changes.
 
