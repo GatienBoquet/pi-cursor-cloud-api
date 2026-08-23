@@ -31,8 +31,16 @@ Cursor Cloud Agents execute remotely and consume Cursor usage. Review Cursor's c
 
 ```bash
 pi install npm:pi-subagents
+pi install npm:pi-cursor-cloud-api
+```
+
+Until the first npm release is published, install the current GitHub version:
+
+```bash
 pi install git:github.com/GatienBoquet/pi-cursor-cloud-api
 ```
+
+After the `v0.1.0` GitHub release exists, append `@v0.1.0` to pin that release.
 
 Set the API key in the environment that launches Pi.
 
@@ -162,12 +170,12 @@ Session `envVars`, inline MCP credentials, images, artifacts, and SSE event rend
 
 The extension is plain TypeScript executed by Pi's package loader. It uses Node's built-in `fetch`, `crypto`, and `child_process` modules, with Zod validating external data at runtime. No SDK or generated client is required.
 
-Run the local quality gates with:
+Run the local quality gates and inspect the release contents with:
 
 ```bash
-npm run lint
-npm test
-npm run typecheck
+npm run check
+npm pack --dry-run
+pi -e .
 ```
 
 Cursor Cloud Agents API v1 is in public beta. Keep request fields narrow and review the [official endpoint documentation](https://cursor.com/docs/cloud-agent/api/endpoints) and [OpenAPI specification](https://cursor.com/docs-static/cloud-agents-openapi.yaml) before publishing compatibility changes.
