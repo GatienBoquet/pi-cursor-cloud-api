@@ -1,6 +1,9 @@
 import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 
 import type { CursorCloudRunnerOptions, CursorRepoConfig } from "./types.ts";
+
+const execFileAsync = promisify(execFile);
 
 interface LocalRepository {
   url: string;
@@ -10,22 +13,13 @@ interface LocalRepository {
   unpushed: number;
 }
 
-function git(cwd: string, args: string[]): Promise<string> {
-  return new Promise((resolve, reject) => {
-    execFile(
-      "git",
-      ["-C", cwd, ...args],
-      { encoding: "utf8", windowsHide: true, maxBuffer: 1024 * 1024 },
-      (error, stdout, stderr) => {
-        if (error) {
-          const detail = stderr.trim() || error.message;
-          reject(new Error(`git ${args.join(" ")} failed: ${detail}`));
-          return;
-        }
-        resolve(stdout.trim());
-      },
-    );
-  });
+async function git(cwd: string, args: string[]): Promise<string> {
+  const { stdout } = await execFileAsync(
+    "git",
+    ["-C", cwd, ...args],
+    { encoding: "utf8", windowsHide: true, maxBuffer: 1024 * 1024 },
+  );
+  return stdout.trim();
 }
 
 function normalizeGitHubUrl(remote: string): string {
