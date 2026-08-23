@@ -153,11 +153,6 @@ export function normalizeRunnerOptions(value: Record<string, unknown>): CursorCl
   };
 }
 
-export function modelRef(model: string | CursorModelRef | undefined): CursorModelRef | undefined {
-  if (!model) return undefined;
-  return typeof model === "string" ? { id: model } : model;
-}
-
 export function statusCacheMs(): number {
   const raw = process.env.CURSOR_CLOUD_STATUS_CACHE_MS;
   if (!raw) return 3_000;

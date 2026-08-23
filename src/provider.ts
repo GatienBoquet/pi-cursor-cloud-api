@@ -9,10 +9,9 @@ import {
 } from "pi-subagents/external-job-provider";
 
 import { CursorCloudApiError, CursorCloudClient } from "./client.ts";
-import { modelRef, normalizeRunnerOptions, statusCacheMs } from "./config.ts";
+import { normalizeRunnerOptions, statusCacheMs } from "./config.ts";
 import { resolveRepositories } from "./repository.ts";
 import type {
-  CursorAgent,
   CursorCreateAgentRequest,
   CursorModelListItem,
   CursorRun,
@@ -149,22 +148,6 @@ function providerError(error: unknown, operation: string): ExternalJobProviderEr
   });
 }
 
-function assertCreateResponse(agent: CursorAgent | undefined, run: CursorRun | undefined): asserts agent is CursorAgent {
-  if (!agent?.id || !agent.url || !run?.id || !run.agentId || !run.status) {
-    throw new Error("Cursor returned a malformed create-agent response.");
-  }
-}
-
-function isAgentIdConflict(error: unknown): error is CursorCloudApiError {
-  return error instanceof CursorCloudApiError
-    && error.status === 409
-    && error.code === "agent_id_conflict";
-}
-
-function isAmbiguousCreateFailure(error: unknown): boolean {
-  return !(error instanceof CursorCloudApiError);
-}
-
 export function createCursorCloudProvider(clientOverride?: CursorCloudClient): CursorCloudExternalJobProvider {
   let client = clientOverride;
   const cache = new Map<string, CachedRun>();
@@ -204,7 +187,7 @@ export function createCursorCloudProvider(clientOverride?: CursorCloudClient): C
         const options = normalizeRunnerOptions(input.options);
         const repos = await resolveRepositories(input.cwd, options);
         const agentId = deterministicAgentId([PROVIDER_NAME, input.promptDigest, input.runId, String(input.stepIndex)]);
-        const model = modelRef(options.model);
+        const model = typeof options.model === "string" ? { id: options.model } : options.model;
         const request: CursorCreateAgentRequest = {
           prompt: { text: input.prompt },
           agentId,
@@ -220,11 +203,15 @@ export function createCursorCloudProvider(clientOverride?: CursorCloudClient): C
 
         try {
           const response = await getClient().createAgent(request);
-          assertCreateResponse(response.agent, response.run);
+          if (!response.agent?.id || !response.agent.url || !response.run?.id || !response.run.agentId || !response.run.status) {
+            throw new Error("Cursor returned a malformed create-agent response.");
+          }
           return cacheRun(response.run);
         } catch (error) {
-          const conflict = isAgentIdConflict(error);
-          if (!conflict && !isAmbiguousCreateFailure(error)) throw error;
+          const conflict = error instanceof CursorCloudApiError
+            && error.status === 409
+            && error.code === "agent_id_conflict";
+          if (!conflict && error instanceof CursorCloudApiError) throw error;
           try {
             return await recoverCreatedRun(agentId);
           } catch (recoveryError) {

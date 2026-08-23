@@ -31,22 +31,40 @@ function startInput() {
   };
 }
 
-class TimeoutAfterAcceptanceClient extends CursorCloudClient {
+class FakeClient extends CursorCloudClient {
   requestedAgentId = "";
   recoveryLookups = 0;
 
-  constructor() {
+  constructor(
+    private readonly createFailure: "timeout" | "rate-limit",
+    private readonly recovery: "found" | "missing" = "found",
+  ) {
     super({ apiKey: "test", baseUrl: "http://localhost" });
   }
 
   override async createAgent(input: CursorCreateAgentRequest): Promise<CursorCreateAgentResponse> {
     this.requestedAgentId = input.agentId;
+    if (this.createFailure === "rate-limit") {
+      throw new CursorCloudApiError("Rate limit exceeded.", {
+        status: 429,
+        code: "resource_exhausted",
+        body: { error: { code: "resource_exhausted" } },
+        retryAfter: "60",
+      });
+    }
     throw new DOMException("The operation was aborted due to timeout.", "TimeoutError");
   }
 
   override async getAgent(agentId: string): Promise<CursorAgent> {
     this.recoveryLookups += 1;
     assert.equal(agentId, this.requestedAgentId);
+    if (this.recovery === "missing") {
+      throw new CursorCloudApiError("Agent not found.", {
+        status: 404,
+        code: "not_found",
+        body: { error: { code: "not_found" } },
+      });
+    }
     return {
       id: agentId,
       status: "ACTIVE",
@@ -68,41 +86,8 @@ class TimeoutAfterAcceptanceClient extends CursorCloudClient {
   }
 }
 
-class RateLimitedClient extends CursorCloudClient {
-  recoveryLookups = 0;
-
-  constructor() {
-    super({ apiKey: "test", baseUrl: "http://localhost" });
-  }
-
-  override async createAgent(_input: CursorCreateAgentRequest): Promise<CursorCreateAgentResponse> {
-    throw new CursorCloudApiError("Rate limit exceeded.", {
-      status: 429,
-      code: "resource_exhausted",
-      body: { error: { code: "resource_exhausted" } },
-      retryAfter: "60",
-    });
-  }
-
-  override async getAgent(_agentId: string): Promise<CursorAgent> {
-    this.recoveryLookups += 1;
-    throw new Error("getAgent must not be called for explicit API failures");
-  }
-}
-
-class MissingRecoveryClient extends TimeoutAfterAcceptanceClient {
-  override async getAgent(_agentId: string): Promise<CursorAgent> {
-    this.recoveryLookups += 1;
-    throw new CursorCloudApiError("Agent not found.", {
-      status: 404,
-      code: "not_found",
-      body: { error: { code: "not_found" } },
-    });
-  }
-}
-
 test("recovers the deterministic run when create times out after Cursor accepts it", async () => {
-  const client = new TimeoutAfterAcceptanceClient();
+  const client = new FakeClient("timeout");
   const provider = createCursorCloudProvider(client);
 
   const handle = await provider.start(startInput());
@@ -115,7 +100,7 @@ test("recovers the deterministic run when create times out after Cursor accepts 
 });
 
 test("does not recover explicit Cursor API failures other than agent ID conflicts", async () => {
-  const client = new RateLimitedClient();
+  const client = new FakeClient("rate-limit");
   const provider = createCursorCloudProvider(client);
 
   await assert.rejects(async () => provider.start(startInput()), (error: unknown) => {
@@ -127,7 +112,7 @@ test("does not recover explicit Cursor API failures other than agent ID conflict
 });
 
 test("preserves the original timeout when no deterministic agent can be recovered", async () => {
-  const client = new MissingRecoveryClient();
+  const client = new FakeClient("timeout", "missing");
   const provider = createCursorCloudProvider(client);
 
   await assert.rejects(async () => provider.start(startInput()), (error: unknown) => {
