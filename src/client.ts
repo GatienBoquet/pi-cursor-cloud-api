@@ -1,5 +1,17 @@
+import { z } from "zod";
+
+import {
+  cursorAgentSchema,
+  cursorApiErrorBodySchema,
+  cursorCancelResponseSchema,
+  cursorCreateAgentResponseSchema,
+  cursorCreateRunResponseSchema,
+  cursorListModelsResponseSchema,
+  cursorRunSchema,
+} from "./schemas.ts";
 import type {
   CursorAgent,
+  CursorApiErrorBody,
   CursorCreateAgentRequest,
   CursorCreateAgentResponse,
   CursorCreateRunRequest,
@@ -16,19 +28,14 @@ export interface CursorCloudClientOptions {
   baseUrl?: string;
   timeoutMs?: number;
 }
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : undefined;
-}
 
-function nestedString(body: unknown, key: string): string | undefined {
-  const root = asRecord(body);
-  if (!root) return undefined;
-  if (typeof root[key] === "string") return root[key];
-  const error = asRecord(root.error);
-  if (error && typeof error[key] === "string") return error[key];
-  return undefined;
+type CursorRequestBody = CursorCreateAgentRequest | CursorCreateRunRequest;
+
+interface CursorCloudApiErrorOptions {
+  status: number;
+  code: string;
+  body?: CursorApiErrorBody;
+  retryAfter?: string;
 }
 
 function normalizedBaseUrl(raw: string): string {
@@ -44,10 +51,10 @@ function normalizedBaseUrl(raw: string): string {
 export class CursorCloudApiError extends Error {
   readonly status: number;
   readonly code: string;
-  readonly body: unknown;
+  readonly body?: CursorApiErrorBody;
   readonly retryAfter?: string;
 
-  constructor(message: string, options: { status: number; code: string; body: unknown; retryAfter?: string }) {
+  constructor(message: string, options: CursorCloudApiErrorOptions) {
     super(message);
     this.name = "CursorCloudApiError";
     this.status = options.status;
@@ -75,17 +82,22 @@ export class CursorCloudClient {
     }
   }
 
-  private async request<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
-    const response = await fetch(new URL(path, `${this.baseUrl}/`), {
-      method,
-      headers: {
-        Accept: "application/json",
-        Authorization: `Bearer ${this.apiKey}`,
-        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
-      },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      signal: AbortSignal.timeout(this.timeoutMs),
+  private async request<T>(method: "GET" | "POST", path: string, schema: z.ZodType<T>, body?: CursorRequestBody): Promise<T> {
+    const headers = new Headers({
+      Accept: "application/json",
+      Authorization: `Bearer ${this.apiKey}`,
     });
+    const request: RequestInit = {
+      method,
+      headers,
+      signal: AbortSignal.timeout(this.timeoutMs),
+    };
+    if (body !== undefined) {
+      headers.set("Content-Type", "application/json");
+      request.body = JSON.stringify(body);
+    }
+
+    const response = await fetch(new URL(path, `${this.baseUrl}/`), request);
 
     const text = await response.text();
     let payload: unknown;
@@ -98,41 +110,48 @@ export class CursorCloudClient {
     }
 
     if (!response.ok) {
-      const code = nestedString(payload, "code") ?? `http_${response.status}`;
-      const detail = nestedString(payload, "message") ?? `${method} ${path} failed with HTTP ${response.status}.`;
+      const parsedBody = cursorApiErrorBodySchema.safeParse(payload);
+      const body = parsedBody.success ? parsedBody.data : undefined;
+      const code = body?.code ?? body?.error?.code ?? `http_${response.status}`;
+      const detail = body?.message ?? body?.error?.message ?? `${method} ${path} failed with HTTP ${response.status}.`;
       const retryAfter = response.headers.get("retry-after") ?? undefined;
-      throw new CursorCloudApiError(detail, {
+      const options: CursorCloudApiErrorOptions = {
         status: response.status,
         code,
-        body: payload,
-        ...(retryAfter ? { retryAfter } : {}),
-      });
+        body,
+      };
+      if (retryAfter) options.retryAfter = retryAfter;
+      throw new CursorCloudApiError(detail, options);
     }
 
-    return payload as T;
+    const parsed = schema.safeParse(payload);
+    if (!parsed.success) {
+      throw new Error(`Cursor returned a malformed response for ${method} ${path}: ${parsed.error.message}`);
+    }
+    return parsed.data;
   }
 
   createAgent(input: CursorCreateAgentRequest): Promise<CursorCreateAgentResponse> {
-    return this.request("POST", "/v1/agents", input);
+    return this.request("POST", "/v1/agents", cursorCreateAgentResponseSchema, input);
   }
 
   getAgent(agentId: string): Promise<CursorAgent> {
-    return this.request("GET", `/v1/agents/${encodeURIComponent(agentId)}`);
+    return this.request("GET", `/v1/agents/${encodeURIComponent(agentId)}`, cursorAgentSchema);
   }
 
   createRun(agentId: string, input: CursorCreateRunRequest): Promise<CursorCreateRunResponse> {
-    return this.request("POST", `/v1/agents/${encodeURIComponent(agentId)}/runs`, input);
+    return this.request("POST", `/v1/agents/${encodeURIComponent(agentId)}/runs`, cursorCreateRunResponseSchema, input);
   }
 
   getRun(agentId: string, runId: string): Promise<CursorRun> {
-    return this.request("GET", `/v1/agents/${encodeURIComponent(agentId)}/runs/${encodeURIComponent(runId)}`);
+    return this.request("GET", `/v1/agents/${encodeURIComponent(agentId)}/runs/${encodeURIComponent(runId)}`, cursorRunSchema);
   }
 
   cancelRun(agentId: string, runId: string): Promise<{ id: string }> {
-    return this.request("POST", `/v1/agents/${encodeURIComponent(agentId)}/runs/${encodeURIComponent(runId)}/cancel`);
+    return this.request("POST", `/v1/agents/${encodeURIComponent(agentId)}/runs/${encodeURIComponent(runId)}/cancel`, cursorCancelResponseSchema);
   }
 
   listModels(): Promise<CursorListModelsResponse> {
-    return this.request("GET", "/v1/models");
+    return this.request("GET", "/v1/models", cursorListModelsResponseSchema);
   }
 }

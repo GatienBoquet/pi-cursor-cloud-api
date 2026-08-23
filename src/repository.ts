@@ -56,13 +56,14 @@ async function inspectLocalRepository(cwd: string): Promise<LocalRepository> {
     upstream = undefined;
   }
 
-  return {
+  const local: LocalRepository = {
     url: normalizeGitHubUrl(remote),
     ref,
     dirty,
-    ...(upstream ? { upstream } : {}),
     unpushed: Number.isFinite(unpushed) ? unpushed : 0,
   };
+  if (upstream) local.upstream = upstream;
+  return local;
 }
 
 function selectedLocalRef(options: CursorCloudRunnerOptions, repos: CursorRepoConfig[], local: LocalRepository): boolean {
@@ -83,11 +84,10 @@ export async function resolveRepositories(cwd: string, options: CursorCloudRunne
   if (options.skipLocalPreflight) {
     if (options.repos) return normalizeRepositories(options.repos);
     if (options.repo) {
-      return [{
-        url: normalizeGitHubUrl(options.repo),
-        ...(options.startingRef ? { startingRef: options.startingRef } : {}),
-        ...(options.prUrl ? { prUrl: options.prUrl } : {}),
-      }];
+      const repo: CursorRepoConfig = { url: normalizeGitHubUrl(options.repo) };
+      if (options.startingRef) repo.startingRef = options.startingRef;
+      if (options.prUrl) repo.prUrl = options.prUrl;
+      return [repo];
     }
     if (options.env) return undefined;
     throw new Error("skipLocalPreflight requires an explicit repo, repos, env, or noRepo option.");
@@ -105,13 +105,17 @@ export async function resolveRepositories(cwd: string, options: CursorCloudRunne
     throw new Error("An explicit repo different from the local origin also requires startingRef or prUrl.");
   }
 
-  const repos = options.repos
-    ? normalizeRepositories(options.repos)
-    : [{
-        url: explicitRepoUrl ?? local.url,
-        ...(options.startingRef ? { startingRef: options.startingRef } : { startingRef: local.ref }),
-        ...(options.prUrl ? { prUrl: options.prUrl } : {}),
-      }];
+  let repos: CursorRepoConfig[];
+  if (options.repos) {
+    repos = normalizeRepositories(options.repos);
+  } else {
+    const repo: CursorRepoConfig = {
+      url: explicitRepoUrl ?? local.url,
+      startingRef: options.startingRef ?? local.ref,
+    };
+    if (options.prUrl) repo.prUrl = options.prUrl;
+    repos = [repo];
+  }
 
   if (selectedLocalRef(options, repos, local) && !options.allowUnpushed) {
     if (!local.upstream) {

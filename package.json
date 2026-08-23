@@ -23,6 +23,7 @@
     "LICENSE"
   ],
   "scripts": {
+    "lint": "oxlint .",
     "test": "tsx --test test/provider.test.ts",
     "typecheck": "tsc --noEmit"
   },
@@ -53,10 +54,13 @@
     "cloud-agents"
   ],
   "dependencies": {
-    "pi-subagents": ">=0.55.0"
+    "pi-subagents": ">=0.55.0",
+    "zod": "4.4.3"
   },
   "devDependencies": {
+    "@oxlint/plugins": "1.79.0",
     "@types/node": "^24.0.0",
+    "oxlint": "1.79.0",
     "tsx": "^4.23.12",
     "typescript": "^5.9.0"
   }

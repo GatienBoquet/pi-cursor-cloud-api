@@ -44,6 +44,7 @@ class FakeClient extends CursorCloudClient {
 
   override async createAgent(input: CursorCreateAgentRequest): Promise<CursorCreateAgentResponse> {
     this.requestedAgentId = input.agentId;
+    assert.deepEqual(input.model, { id: "composer-2.5" });
     if (this.createFailure === "rate-limit") {
       throw new CursorCloudApiError("Rate limit exceeded.", {
         status: 429,
@@ -103,10 +104,9 @@ test("does not recover explicit Cursor API failures other than agent ID conflict
   const client = new FakeClient("rate-limit");
   const provider = createCursorCloudProvider(client);
 
-  await assert.rejects(async () => provider.start(startInput()), (error: unknown) => {
-    assert.equal((error as { code?: string }).code, "cursor-resource_exhausted");
-    assert.match((error as Error).message, /Retry after 60/);
-    return true;
+  await assert.rejects(async () => provider.start(startInput()), {
+    code: "cursor-resource_exhausted",
+    message: /Retry after 60/,
   });
   assert.equal(client.recoveryLookups, 0);
 });
@@ -115,10 +115,9 @@ test("preserves the original timeout when no deterministic agent can be recovere
   const client = new FakeClient("timeout", "missing");
   const provider = createCursorCloudProvider(client);
 
-  await assert.rejects(async () => provider.start(startInput()), (error: unknown) => {
-    assert.equal((error as { code?: string }).code, "cursor-provider-error");
-    assert.match((error as Error).message, /aborted due to timeout/);
-    return true;
+  await assert.rejects(async () => provider.start(startInput()), {
+    code: "cursor-provider-error",
+    message: /aborted due to timeout/,
   });
   assert.equal(client.recoveryLookups, 1);
 });
