@@ -155,6 +155,16 @@ function assertCreateResponse(agent: CursorAgent | undefined, run: CursorRun | u
   }
 }
 
+function isAgentIdConflict(error: unknown): error is CursorCloudApiError {
+  return error instanceof CursorCloudApiError
+    && error.status === 409
+    && error.code === "agent_id_conflict";
+}
+
+function isAmbiguousCreateFailure(error: unknown): boolean {
+  return !(error instanceof CursorCloudApiError);
+}
+
 export function createCursorCloudProvider(clientOverride?: CursorCloudClient): CursorCloudExternalJobProvider {
   let client = clientOverride;
   const cache = new Map<string, CachedRun>();
@@ -174,6 +184,16 @@ export function createCursorCloudProvider(clientOverride?: CursorCloudClient): C
     const run = await getClient().getRun(identity.agentId, identity.runId);
     cache.set(providerJobId, { run, checkedAt: Date.now() });
     return run;
+  };
+
+  const recoverCreatedRun = async (agentId: string): Promise<ExternalJobHandle> => {
+    const agent = await getClient().getAgent(agentId);
+    if (!agent.latestRunId) {
+      throw new ExternalJobProviderError("The deterministic Cursor agent exists but has no recoverable run.", {
+        code: "cursor-idempotency-recovery-failed",
+      });
+    }
+    return cacheRun(await getClient().getRun(agent.id, agent.latestRunId));
   };
 
   return {
@@ -203,15 +223,14 @@ export function createCursorCloudProvider(clientOverride?: CursorCloudClient): C
           assertCreateResponse(response.agent, response.run);
           return cacheRun(response.run);
         } catch (error) {
-          if (!(error instanceof CursorCloudApiError) || error.status !== 409 || error.code !== "agent_id_conflict") throw error;
-          const agent = await getClient().getAgent(agentId);
-          if (!agent.latestRunId) {
-            throw new ExternalJobProviderError("The deterministic Cursor agent already exists but has no recoverable run.", {
-              code: "cursor-idempotency-recovery-failed",
-            });
+          const conflict = isAgentIdConflict(error);
+          if (!conflict && !isAmbiguousCreateFailure(error)) throw error;
+          try {
+            return await recoverCreatedRun(agentId);
+          } catch (recoveryError) {
+            if (conflict) throw recoveryError;
+            throw error;
           }
-          const run = await getClient().getRun(agent.id, agent.latestRunId);
-          return cacheRun(run);
         }
       } catch (error) {
         throw providerError(error, "Cursor Cloud dispatch");
