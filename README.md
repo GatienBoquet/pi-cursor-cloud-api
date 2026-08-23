@@ -140,6 +140,7 @@ The provider also exposes `cancel(providerJobId)` as an extra method so a future
 - The Cursor API key is read lazily from `CURSOR_API_KEY` or `CURSOR_CLOUD_API_KEY`.
 - Secrets are not accepted in persisted runner options.
 - The default create request supplies a deterministic agent ID. If the first network response is lost, a repeated dispatch recovers the existing agent and latest run instead of creating a second agent.
+- An ambiguous create failure, including a client timeout after Cursor accepted the request, is recovered by looking up that deterministic agent ID. Explicit API failures such as authentication or rate-limit errors still fail closed.
 - Dirty files and unpushed commits fail closed because a remote agent cannot see them.
 - Direct pushes are disabled unless `workOnCurrentBranch: true` is explicit.
 - Status requests are cached for three seconds by default to avoid forwarding `pi-subagents`' one-second polling interval directly to Cursor. Set `CURSOR_CLOUD_STATUS_CACHE_MS` between 1000 and 30000 to change it.

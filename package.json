@@ -23,6 +23,7 @@
     "LICENSE"
   ],
   "scripts": {
+    "test": "tsx --test test/provider.test.ts",
     "typecheck": "tsc --noEmit"
   },
   "pi": {
@@ -56,6 +57,7 @@
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
+    "tsx": "^4.23.12",
     "typescript": "^5.9.0"
   }
 }
