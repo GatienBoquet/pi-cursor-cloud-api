@@ -4,6 +4,9 @@
   "description": "Run pi-subagents jobs on Cursor Cloud Agents through the public REST API",
   "license": "MIT",
   "author": "Gatien Boquet",
+  "publishConfig": {
+    "access": "public"
+  },
   "type": "module",
   "engines": {
     "node": ">=22.19.0"
@@ -23,7 +26,9 @@
     "LICENSE"
   ],
   "scripts": {
+    "check": "npm run lint && npm run typecheck && npm test",
     "lint": "oxlint .",
+    "prepack": "npm run check",
     "test": "tsx --test test/provider.test.ts",
     "typecheck": "tsc --noEmit"
   },
@@ -57,6 +62,9 @@
     "pi-subagents": ">=0.55.0",
     "zod": "4.4.3"
   },
+  "bundledDependencies": [
+    "pi-subagents"
+  ],
   "devDependencies": {
     "@oxlint/plugins": "1.79.0",
     "@types/node": "^24.0.0",
