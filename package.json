@@ -1,0 +1,61 @@
+{
+  "name": "pi-cursor-cloud-api",
+  "version": "0.1.0",
+  "description": "Run pi-subagents jobs on Cursor Cloud Agents through the public REST API",
+  "license": "MIT",
+  "author": "Gatien Boquet",
+  "type": "module",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "exports": {
+    ".": "./index.ts",
+    "./client": "./src/client.ts",
+    "./provider": "./src/provider.ts",
+    "./types": "./src/types.ts"
+  },
+  "files": [
+    "index.ts",
+    "src/**/*.ts",
+    "agents/",
+    "README.md",
+    "SECURITY.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "pi": {
+    "extensions": [
+      "./index.ts"
+    ]
+  },
+  "pi-subagents": {
+    "agents": [
+      "./agents"
+    ]
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/GatienBoquet/pi-cursor-cloud-api.git"
+  },
+  "homepage": "https://github.com/GatienBoquet/pi-cursor-cloud-api#readme",
+  "bugs": {
+    "url": "https://github.com/GatienBoquet/pi-cursor-cloud-api/issues"
+  },
+  "keywords": [
+    "pi-package",
+    "pi",
+    "pi-subagents",
+    "cursor",
+    "cursor-cloud-agents",
+    "cloud-agents"
+  ],
+  "dependencies": {
+    "pi-subagents": ">=0.55.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0"
+  }
+}
